@@ -38,34 +38,42 @@ def set_iterable_len(param_name: str, expected_len: int = 4):
 
 class Quad_RoundEnv(gym.Env):
 
-    def __init__(self, model: str, max_steps: int = 800):
+    def __init__(self, model: str, max_steps: int = 1000, z_spawn: float = 0.05):
 
         self.model = mujoco.MjModel.from_xml_path(model)
         self.data = mujoco.MjData(self.model)
         mujoco.mj_kinematics(self.model, self.data)
 
-        #Environment Attributes 
+        #Environment Attributes
         self.goal_pos = self.model.site("goal_site").pos.copy()
-        self.open_centre = self.model.site("aperture_center").pos.copy()
         self.max_steps = max_steps
         self.curr_step = 0
+        self.ground_z = z_spawn
+        self.passed_aperture = False
+        self.flight = False
         #at first policy train for non-contact arm so control input = [r1,r2,r3,r4]
         self.action_space = spaces.Box(low=-1.0, high=1.0, shape=(4,), dtype=np.float32)
-        self.observation_space = spaces.Box(low=-np.inf, high=np.inf, shape=(21,), dtype=np.float32)
-        self.passed_aperture = False 
+        self.observation_space = spaces.Box(low=-np.inf, high=np.inf, shape=(18,), dtype=np.float32) 
         self.prev_dist = 0.0
         self.prev_action = np.zeros(4, dtype=np.float32)
+        self.prev_linvel = np.zeros(3, dtype=np.float32)
+        self.action_alpha = 0.7 
+        self.dt_rl = self.model.opt.timestep * 5 #100 Hz which is RL control loop frequency
 
         #Drone Attributes 
         self.drone_mass = float(self.model.body("quad").subtreemass[0])
         self.max_thrust_per_motor = 8.0 #N 
         self.max_thrust = self.max_thrust_per_motor * 4.0 
         self.hover_thrust = self.drone_mass * 9.81 / 4.0 #per_rotor 
+        self.max_vel = 1.0 #m/s
+        self.max_acc = 2.0 #m/s2 
+        self.max_pitch = 0.25            
 
         arm_geom_mask = self.model.geom_contype == 2
         self.model.geom_conaffinity[arm_geom_mask] = 0 #contact disable for tendon arm 
         self.tip_site_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SITE, "tip") #lin velocity of tip 
-
+        self.goal_site_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SITE, "goal_site")
+        self.floor_geom_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM, "floor")
 
     @set_iterable_len("quat", 4)
     def _get_euler(self, quat) -> np.ndarray:
@@ -104,46 +112,65 @@ class Quad_RoundEnv(gym.Env):
         rel_tip_vel = tip_vel_6d[3:6] - [vx,vy,vz]
 
         rel_goal = self.goal_pos - drone_pos
-        rel_centre = self.open_centre - drone_pos        
+        #rel_centre = self.open_centre - drone_pos        
         #return del_goal, phi,theta, psi, vx,vy,vz, p,q,r, rel_tip_pos, rel_tip_vel, del_centre (shape=21)
         return np.concatenate([
             rel_tip_vel,  # 0:3
             [p,q,r],      # 3:6   (p, q, r)
-            [phi,theta,psi],        # 6:9   (phi, theta, psi)
+            [phi,theta,psi], # 6:9   (phi, theta, psi)
             rel_tip_pos,  # 9:12
             rel_goal,     # 12:15
-            [vx, vy, vz],      # 15:18 (vx, vy, vz)
-            rel_centre,   # 18:21
+            [vx, vy, vz], # 15:18 (vx, vy, vz)
         ], dtype=np.float32)
 
     def reset(self, seed: Optional[int] = None, options: Optional[dict] = None):
         super().reset(seed=seed)
 
         mujoco.mj_resetData(self.model, self.data)
-        self.data.qpos[:3] += self.np_random.uniform(low=-0.1, high=0.1, size=(3,))
-        phi, theta, psi = self.np_random.uniform(low=-0.05, high=0.05, size=(3,))
-        self.data.qpos[3:7] = self._get_quat([phi, theta, psi])
-        self.data.qvel[:3] = self.np_random.uniform(low=-0.2, high=0.2, size=(3,))
-        self.data.qvel[3:6] = self.np_random.uniform(low=-0.2, high=0.2, size=(3,))
+        spawn_xy = self.np_random.uniform(low=[-2.15, -0.15], high=[-1.85, 0.15])
+        self.data.qpos[:3] = [spawn_xy[0], spawn_xy[1], self.ground_z]
+        drone_pos = self.data.qpos[:3]
+
+        #Randomized local hover point above spawn position 
+        self.goal_pos = self.np_random.uniform(
+                                low=[1.7, -0.3, 1.25], high=[2.3, 0.3, 1.55],
+                                )
+        self.model.site_pos[self.goal_site_id] = self.goal_pos
+        psi = float(self.np_random.uniform(low=-0.1, high=0.1))
+        self.data.qpos[3:7] = self._get_quat([0.0, 0.0, psi])
+
+        self.data.qvel[:] = 0.0 
+        self.prev_linvel = self.data.qvel[:3].copy()
+        self.flight = False
+        self.passed_aperture = False 
 
         self.data.ctrl[:4] = self.hover_thrust #rotor commands
         self.data.ctrl[4:] = 0.0 #arm actuations
-        self.step_count = 0
-        self.passed_aperture = False
-        self.prev_action = np.zeros(4, dtype=np.float64)
+        self.prev_action = np.zeros(4, dtype=np.float32)
         self.curr_step = 0
         mujoco.mj_forward(self.model, self.data)
 
-        self.prev_dist = float(np.linalg.norm(self.data.qpos[:3] - self.open_centre))
+        '''weighted distance norm-alike calculated'''
+        '''L2 norm between drone and goal, may prompt the reward in such a way to prioritize 
+        x-axis traversal rather than hovering straight up z-axis first, leading to crashes in first step'''
+
+        d_pos = drone_pos - self.goal_pos
+        w_dpos = float(np.sqrt(d_pos[0]**2 + d_pos[1]**2 + (2.5 * d_pos[2])**2))
+
+        self.prev_dist = w_dpos
 
         return self._get_obs(), {} #info 
 
 
     def step(self, action) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
         #action = [thrust(T), roll_in, pitch_in, yaw_in]
-        action = np.clip(np.asarray(action, dtype=np.float32), -1.0, 1.0)
+        raw_action = np.clip(np.asarray(action, dtype=np.float32), -1.0, 1.0)
+        action = (
+            self.action_alpha * raw_action + (1.0 - self.action_alpha) * self.prev_action
+        )
+
         base_thrust = self.drone_mass * 9.81
-        total_T = base_thrust + (action[0] * 10.0) #N
+        total_T = base_thrust + (action[0] * 7.0) #N
 
         tau_phi = action[1] * 0.5
         tau_theta = action[2] * 0.5
@@ -163,62 +190,95 @@ class Quad_RoundEnv(gym.Env):
         self.data.ctrl[4:] = 0.0 
 
         self.curr_step += 1 
-        crashed = False 
+        floor_contact = False
+        wall_contact = False
 
         for _ in range(5):
             mujoco.mj_step(self.model, self.data)
-            if self.data.ncon > 0:
-                crashed = True
+            for i in range(self.data.ncon):
+                c = self.data.contact[i]
+                if c.geom1 == self.floor_geom_id or c.geom2 == self.floor_geom_id:
+                    floor_contact = True
+                else:
+                    wall_contact = True
 
         obs = self._get_obs()
         drone_pos = self.data.qpos[:3]
         x, y, z = drone_pos
         ang_vel = self.data.qvel[3:6]   # [p, q, r]
-        phi, theta, psi = obs[6:9]  
+        lin_vel = self.data.qvel[:3] # [vx,vy,vz]
+        phi, theta, psi = obs[6:9]
 
-        terminated = bool(crashed or abs(phi) > 1.1 or abs(theta) > 1.1 or abs(x) > 3.0 
-                          or abs(y) > 1.5 or z < 0.2 or z > 2.35)
-
-        '''step-wise rewards'''
-        r_prog, r_bonus, r_goal = np.zeros(3, dtype=np.float64)
-        r_alive = 0.05 if not terminated else 0.0
+        if z > 0.30:
+            self.flight = True
 
         #approach opening 
-        if not self.passed_aperture:
-            curr_dist = float(np.linalg.norm(drone_pos - self.open_centre))
-            r_prog = 20.0 * (self.prev_dist - curr_dist)
-            self.prev_dist = curr_dist
+        if not self.passed_aperture and not wall_contact and x >= 0.40:
+            self.passed_aperture = True 
 
-            #when past the opening after approaching it 
-            if x >= 0.40:
-                self.passed_aperture = True
-                r_bonus = 10.0
-                self.prev_dist = float(np.linalg.norm(drone_pos - self.goal_pos))
 
-        #operating towards the goal only 
-        else:
-            dt_goal = float(np.linalg.norm(drone_pos - self.goal_pos))
-            r_prog =  20.0 * (self.prev_dist - dt_goal)
-            self.prev_dist = dt_goal
-            r_goal = 1.0 - float(np.tanh(1.5 * dt_goal))
+        failed_takeoff = (not self.flight) and (self.curr_step >= 150) #no flight over 150 timestep
+        #if previous step self.flight tag is set but drone in this step touches the floor it will set crashed 
+        crashed = wall_contact or (floor_contact and self.flight) or failed_takeoff 
+
+        terminated = bool(crashed or abs(phi) > 0.8 or abs(theta) > 0.8 or abs(x) > 3.0 
+                          or abs(y) > 1.5 or z < 0.02 or z > 2.35 or (self.flight and z < 0.20))
+
+        '''STEP-WISE REWARDS'''
+        r_prog, r_goal, r_floor = np.zeros(3, dtype=np.float64)
+
+        if floor_contact and not self.flight:
+            r_floor = -0.50      #Still sitting on the ground
+        elif not self.flight:
+            r_floor = -0.10      #Off the floor, but hasn't cleared takeoff height yet
+
+        r_alive = 0.05 if (not terminated and self.flight) else 0.0 
+
+        '''forward progress'''
+        d_pos = drone_pos - self.goal_pos
+        w_dpos = float(np.sqrt(d_pos[0]**2 + d_pos[1]**2 + (2.5 * d_pos[2])**2)) #curr_dist 
+        r_prog = 20.0 * (self.prev_dist - w_dpos)
+        self.prev_dist = w_dpos 
+        l2_dist = float(np.linalg.norm(drone_pos - self.goal_pos))
+        r_goal = 1.0 - float(np.tanh(1.5 * l2_dist))
+
+        '''capping velocity, acceleration and pitch magnitudes'''
+        lin_acc = (lin_vel - self.prev_linvel) / self.dt_rl
+        # _quantity_ = magnitude of the physical quantity 
+        _vel_ = float(np.linalg.norm(lin_vel))
+        _acc_ = float(np.linalg.norm(lin_acc))   
+        _pitch_ = float(np.hypot(phi,theta))
+
+        dvel = max(0.0, _vel_ - self.max_vel)
+        dacc = max(0.0, _acc_ - self.max_acc)
+        dpitch = max(0.0, _pitch_ - self.max_pitch)
+
+        r_kinematics = (
+            -0.50 * (dvel ** 2)    # Caps cruise speed cleanly around ~1.0-1.2 m/s
+            - 0.08 * (dacc ** 2)   # Directly penalizes hard acceleration bursts (> 2.0 m/s^2)
+            - 0.40 * (dpitch ** 2)  # Discourages steep forward pitch dives (> ~14 deg)
+        )
 
         '''attitude penalties'''
         r_att = (
-            - 0.01 * float(np.sum((action - self.prev_action) ** 2))
-            - 0.01 * float(np.sum(action ** 2))
+            - 0.01 * float(np.sum((raw_action - self.prev_action) ** 2))
+            - 0.01 * float(np.sum(raw_action ** 2))
             - 0.05 * float((psi ** 2))
             - 0.02 * float(np.sum(ang_vel ** 2))
         )
+
         # Update prev_action for the next step's smoothness calculation
         self.prev_action = action.copy()
+        self.prev_linvel = lin_vel.copy()
 
         r_crash = -10.0 if terminated else 0.0
-        r_total = r_prog + r_att + r_bonus + r_goal + r_crash + r_alive
+        r_total = r_prog + r_att + r_goal + r_crash + r_alive + r_kinematics + r_floor
 
         truncated = bool((self.curr_step >= self.max_steps) and not terminated)
         info = {
             "crashed": crashed,
             "passed_aperture": self.passed_aperture,
+            "Takeoff": self.flight,
             "dist_to_goal": float(np.linalg.norm(drone_pos - self.goal_pos)),
         }
 

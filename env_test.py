@@ -10,12 +10,12 @@ from quad_round_env import Quad_RoundEnv
 
 # 1. Paths to your saved Stage 1 model and its MATCHING VecNormalize stats
 xml_path = os.path.abspath("mjcf_circle.xml")
-model_path = "./quad_circle_stage1/ppo_circle_s1_final.zip"
-stats_path = "./quad_circle_stage1/vec_normalize_s1_final.pkl"
+model_path = "./quad_stage1/ppo_circle_s1_final.zip"
+stats_path = "./quad_stage1/vec_normalize_s1_final.pkl"
 
 # 2. Keep a direct reference to the underlying Gymnasium env so the MuJoCo
 #    passive viewer can read raw_env.model and raw_env.data directly.
-raw_env = Quad_RoundEnv(model=xml_path, max_steps=800)
+raw_env = Quad_RoundEnv(model=xml_path, max_steps=2500)
 vec_env = DummyVecEnv([lambda: raw_env])
 
 # 3. Load the saved running mean/variance from training and FREEZE them:
@@ -79,6 +79,7 @@ try:
                     print(
                         f"Episode {ep + 1} | steps={ep_steps:3d} | "
                         f"reward={ep_reward:7.2f} | "
+                        f"takeoff={info.get('Takeoff', False)} | "
                         f"passed={info.get('passed_aperture', False)} | "
                         f"crashed={info.get('crashed', False)} | "
                         f"final_goal_dist={info.get('dist_to_goal', -1.0):.3f} m"
