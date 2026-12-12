@@ -7,7 +7,7 @@ Full technical documentation of each environment—including observation and act
 ## Contents
 
 ```
-test_pass/
+passage/
 ├── README.md
 ├── view_env.py                  interactive MuJoCo scene viewer for the opening environments
 ├── env_test.py                  loads and visualizes trained policies in the MuJoCo viewer
@@ -44,7 +44,7 @@ source .venv/bin/activate        # On Windows: .venv\Scripts\activate
 pip install mujoco gymnasium stable-baselines3 torch numpy jupyter
 ```
 
-Run all commands below from the `test_pass/` root directory.
+Run all commands below from the `passage/` root directory.
 
 ## Usage
 
