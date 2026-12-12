@@ -4,6 +4,8 @@ A Proximal Policy Optimization (PPO) policy flies a quadrotor equipped with a ha
 
 Full technical documentation of each environment—including observation and action space definitions, reward shaping formulations, termination criteria, and sequential refinement details—is provided as multi-line module docstrings inside the Python files under `envs/`.
 
+<img width="1107" height="985" alt="circle_pass" src="https://github.com/user-attachments/assets/aaf37000-e568-4a25-a8ce-954dd60fc454" /><img width="1108" height="924" alt="tpass" src="https://github.com/user-attachments/assets/c672d761-cbc0-40ec-92dc-43f83da5cb9c" />
+
 ## Contents
 
 ```
