@@ -4,10 +4,6 @@ A Proximal Policy Optimization (PPO) policy flies a quadrotor equipped with a ha
 
 Full technical documentation of each environment—including observation and action space definitions, reward shaping formulations, termination criteria, and sequential refinement details—is provided as multi-line module docstrings inside the Python files under `envs/`.
 
-| Circular Opening (`circle`) | T-Shaped Opening (`t_opening`) | 
-| ----- | ----- | 
-|  |  | 
-
 ## Contents
 
 ```
@@ -68,7 +64,6 @@ To inspect the circular or T-shaped opening scenes directly in the MuJoCo viewer
 ```
 python3 view_env.py circle
 python3 view_env.py t_opening
-
 ```
 
 ### 2. Training Policies
@@ -91,7 +86,6 @@ Run `env_test.py` with three positional arguments to load a trained PPO policy a
 
 ```
 python3 env_test.py <env_name> <policy_number> <policy_type>
-
 ```
 
 **Arguments:**
@@ -130,7 +124,6 @@ python3 env_test.py t_opening 0 default
 
 # Test a custom user-trained policy stored under more_policies/
 python3 env_test.py t_opening 1 custom
-
 ```
 
 ## Saved Policies
