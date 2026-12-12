@@ -42,7 +42,6 @@ Create a Python 3 environment and install the simulation and RL dependencies (`m
 python3 -m venv .venv
 source .venv/bin/activate        # On Windows: .venv\Scripts\activate
 pip install mujoco gymnasium stable-baselines3 torch numpy jupyter
-
 ```
 
 Run all commands below from the `test_pass/` root directory.
