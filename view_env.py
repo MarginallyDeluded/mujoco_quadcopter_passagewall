@@ -6,8 +6,8 @@ import mujoco.viewer
 from scipy.spatial.transform import Rotation as R
 
 ENV_FILES = {
-    "circle": "mjcf_circle.xml",
-    "t_opening": "mjcf_topen.xml",
+    "circle": "models/mjcf_circle.xml",
+    "t_opening": "models/mjcf_topen.xml",
 }
 
 def _get_euler(quat):
@@ -39,7 +39,7 @@ def run_viewer(env_name: str, passive: bool = False) -> None:
     if not passive:
         # Press '[' / ']' to toggle between 'overview' and 'chase' cameras
         mujoco.viewer.launch(model, data)
-        print(data.ncon)
+        print(model.opt.timestep)
     else:
         with mujoco.viewer.launch_passive(model, data) as viewer:
             viewer.cam.type = mujoco.mjtCamera.mjCAMERA_FIXED
